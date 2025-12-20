@@ -5,6 +5,7 @@ import (
 	"nestdb/storage/disk"
 	"nestdb/storage/page"
 	"nestdb/storage/page/allocator"
+	"nestdb/storage/types"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,8 +34,8 @@ func Test_Storage_E2E(t *testing.T) {
 
 	log.Info("Creating Free List Manager ")
 	pa, _ := allocator.NewPageAllocator(dm)
-	var pageIDs []page.PageId
-	pagemap := make(map[page.PageId][]page.SlotId)
+	var pageIDs []types.PageId
+	pagemap := make(map[types.PageId][]types.SlotId)
 
 	for i := 0; i < 6; i++ {
 		id, err := pa.AllocatePage()

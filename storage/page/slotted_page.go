@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"nestdb/internal/errors"
+	"nestdb/storage/types"
+	"nestdb/storage/wal"
 )
 
 /*
@@ -41,7 +43,8 @@ const (
 )
 
 type PageHeader struct {
-	PageId          PageId
+	PageId          types.PageId
+	PageLSN         types.LSN // Monotonically increasing Log Sequence Number for WAL and checkpointing
 	FreeSpaceOffset uint16
 	FreeSpaceSize   uint16
 	RecordCount     uint16
@@ -68,7 +71,7 @@ func (p *SlottedPage) String() string {
 	)
 }
 
-func NewSlottedPage(pageId PageId) *SlottedPage {
+func NewSlottedPage(pageId types.PageId) *SlottedPage {
 	p := &SlottedPage{}
 	p.header.PageId = pageId
 	p.header.RecordCount = 0
@@ -77,7 +80,7 @@ func NewSlottedPage(pageId PageId) *SlottedPage {
 	return p
 }
 
-func (p *SlottedPage) ID() PageId {
+func (p *SlottedPage) ID() types.PageId {
 	return p.header.PageId
 }
 
@@ -93,7 +96,7 @@ func (p *SlottedPage) IsFull(recordSize int) bool {
 	return int(p.header.FreeSpaceSize) < recordSize
 }
 
-func (p *SlottedPage) Insert(record []byte) (SlotId, error) {
+func (p *SlottedPage) Insert(record []byte) (types.SlotId, error) {
 	recordSize := len(record)
 	if p.IsFull(recordSize) {
 		return 0, errors.ErrPageFull
@@ -113,11 +116,42 @@ func (p *SlottedPage) Insert(record []byte) (SlotId, error) {
 	p.header.RecordCount++
 
 	p.writeHeader()
-	return SlotId(slotId), nil
+	return types.SlotId(slotId), nil
 }
 
-func (p *SlottedPage) Get(slot SlotId) ([]byte, error) {
-	if slot >= SlotId(p.header.RecordCount) {
+func (p *SlottedPage) InsertWithWal(wal *wal.Manager, record []byte) (types.SlotId, error) {
+	recordSize := len(record)
+	if p.IsFull(recordSize) {
+		return 0, errors.ErrPageFull
+	}
+
+	offset := p.header.FreeSpaceOffset
+	copy(p.data[offset:offset+uint16(recordSize)], record)
+
+	// WAL delta for record payload
+	lsn := wal.AppendDelta(p.header.PageId, offset, record)
+	slotId := p.header.RecordCount
+	slotPos := PageSize - int(slotId+1)*SlotSize
+
+	var slotBuf [SlotSize]byte
+	copy(p.data[slotPos:slotPos+SlotSize], slotBuf[:])
+	binary.LittleEndian.PutUint16(slotBuf[0:2], offset)
+	binary.LittleEndian.PutUint16(slotBuf[2:4], uint16(recordSize))
+
+	lsn = wal.AppendDelta(p.header.PageId, uint16(slotPos), slotBuf[:])
+
+	p.header.FreeSpaceOffset += uint16(recordSize)
+	p.header.FreeSpaceSize -= uint16(recordSize + SlotSize)
+	p.header.RecordCount++
+
+	p.header.PageLSN = types.LSN(lsn)
+
+	p.writeHeader()
+	return types.SlotId(slotId), nil
+}
+
+func (p *SlottedPage) Get(slot types.SlotId) ([]byte, error) {
+	if slot >= types.SlotId(p.header.RecordCount) {
 		return nil, errors.ErrSlotInvalid
 	}
 
@@ -134,8 +168,8 @@ func (p *SlottedPage) Get(slot SlotId) ([]byte, error) {
 	return record, nil
 }
 
-func (p *SlottedPage) Delete(slot SlotId) error {
-	if slot >= SlotId(p.header.RecordCount) {
+func (p *SlottedPage) Delete(slot types.SlotId) error {
+	if slot >= types.SlotId(p.header.RecordCount) {
 		return errors.ErrSlotInvalid
 	}
 
@@ -168,7 +202,7 @@ func (p *SlottedPage) writeHeader() {
 }
 
 func (p *SlottedPage) readHeader() {
-	p.header.PageId = PageId(binary.LittleEndian.Uint64(p.data[0:8]))
+	p.header.PageId = types.PageId(binary.LittleEndian.Uint64(p.data[0:8]))
 	p.header.FreeSpaceOffset = binary.LittleEndian.Uint16(p.data[8:10])
 	p.header.FreeSpaceSize = binary.LittleEndian.Uint16(p.data[10:12])
 	p.header.RecordCount = binary.LittleEndian.Uint16(p.data[12:14])

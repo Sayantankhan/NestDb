@@ -1,20 +1,20 @@
 package freelist
 
 import (
-	"nestdb/storage/page"
+	"nestdb/storage/types"
 	"sync"
 )
 
 type SimpleFreeList struct {
 	mu   sync.Mutex
-	list []page.PageId
+	list []types.PageId
 }
 
 func NewFreeList() *SimpleFreeList {
 	return &SimpleFreeList{}
 }
 
-func (f *SimpleFreeList) Pop() (page.PageId, bool) {
+func (f *SimpleFreeList) Pop() (types.PageId, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -28,7 +28,7 @@ func (f *SimpleFreeList) Pop() (page.PageId, bool) {
 	return id, true
 }
 
-func (f *SimpleFreeList) Push(id page.PageId) {
+func (f *SimpleFreeList) Push(id types.PageId) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

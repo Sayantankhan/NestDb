@@ -3,13 +3,14 @@ package disk
 import (
 	"nestdb/internal/errors"
 	"nestdb/storage/page"
+	"nestdb/storage/types"
 	"os"
 	"sync"
 )
 
 type FileDiskManager struct {
 	file       *os.File
-	nextPageId page.PageId
+	nextPageId types.PageId
 	mu         sync.Mutex
 }
 
@@ -30,7 +31,7 @@ func NewFileDiskManager(path string) (*FileDiskManager, error) {
 	}
 
 	size := info.Size()
-	nextId := page.PageId(size / page.PageSize)
+	nextId := types.PageId(size / page.PageSize)
 
 	return &FileDiskManager{
 		file:       file,
@@ -38,7 +39,7 @@ func NewFileDiskManager(path string) (*FileDiskManager, error) {
 	}, nil
 }
 
-func (dm *FileDiskManager) AllocatePageId() page.PageId {
+func (dm *FileDiskManager) AllocatePageId() types.PageId {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 
@@ -47,7 +48,7 @@ func (dm *FileDiskManager) AllocatePageId() page.PageId {
 	return id
 }
 
-func (dm *FileDiskManager) WritePage(id page.PageId, data []byte) error {
+func (dm *FileDiskManager) WritePage(id types.PageId, data []byte) error {
 	if len(data) != page.PageSize {
 		return errors.ErrInvalidPageSize
 	}
@@ -61,7 +62,7 @@ func (dm *FileDiskManager) WritePage(id page.PageId, data []byte) error {
 	return err
 }
 
-func (dm *FileDiskManager) ReadPage(id page.PageId) ([]byte, error) {
+func (dm *FileDiskManager) ReadPage(id types.PageId) ([]byte, error) {
 	buf := make([]byte, page.PageSize)
 	offset := int64(id) * page.PageSize
 

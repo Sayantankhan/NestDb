@@ -1,8 +1,8 @@
 package freelist
 
-import "nestdb/storage/page"
+import "nestdb/storage/types"
 
 type FreeList interface {
-	Pop() (page.PageId, bool)
-	Push(page.PageId)
+	Pop() (types.PageId, bool)
+	Push(types.PageId)
 }

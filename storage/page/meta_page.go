@@ -3,11 +3,12 @@ package page
 import (
 	"encoding/binary"
 	"errors"
+	"nestdb/storage/types"
 )
 
 const (
-	MetaPageId     PageId = 0
-	MetaHeaderSize uint16 = 16
+	MetaPageId     types.PageId = 0
+	MetaHeaderSize uint16       = 16
 )
 
 // MetaPage layout:
@@ -15,9 +16,9 @@ const (
 // followed by FreeList PageIDs (uint64[])
 
 type MetaPage struct {
-	NextPageId    PageId
+	NextPageId    types.PageId
 	FreeListCount uint32
-	FreePages     []PageId
+	FreePages     []types.PageId
 }
 
 func NewMetaPage() *MetaPage {
@@ -47,14 +48,14 @@ func (m *MetaPage) Deserialize(buf []byte) error {
 		return errors.New("invalid meta page size")
 	}
 
-	m.NextPageId = PageId(binary.LittleEndian.Uint64(buf[0:8]))
+	m.NextPageId = types.PageId(binary.LittleEndian.Uint64(buf[0:8]))
 	m.FreeListCount = binary.BigEndian.Uint32(buf[8:12])
 
 	offset := MetaHeaderSize
-	m.FreePages = make([]PageId, 0, m.FreeListCount)
+	m.FreePages = make([]types.PageId, 0, m.FreeListCount)
 
 	for i := uint32(0); i < m.FreeListCount; i++ {
-		id := PageId(binary.LittleEndian.Uint64(buf[offset : offset+8]))
+		id := types.PageId(binary.LittleEndian.Uint64(buf[offset : offset+8]))
 		m.FreePages = append(m.FreePages, id)
 		offset += 8
 	}

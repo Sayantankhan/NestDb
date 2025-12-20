@@ -5,6 +5,8 @@ import (
 	"nestdb/internal/errors"
 	"nestdb/storage/page"
 	"nestdb/storage/page/allocator"
+	"nestdb/storage/types"
+	"nestdb/storage/wal"
 	"sync"
 )
 
@@ -12,13 +14,14 @@ import (
 type BufferPool struct {
 	size      int
 	frames    []Frame
-	pageTable map[page.PageId]int // PageID -> frameID
+	pageTable map[types.PageId]int // PageID -> frameID
 	freeList  []int
 
 	policy    EvictionPolicy
 	allocator *allocator.SimplePageAllocator
 
-	mu sync.Mutex
+	wal *wal.Manager
+	mu  sync.Mutex
 }
 
 // NewBufferPool creates a buffer pool with fixed number of frames.
@@ -36,7 +39,7 @@ func NewBufferPool(
 	return &BufferPool{
 		size:      size,
 		frames:    make([]Frame, size),
-		pageTable: make(map[page.PageId]int),
+		pageTable: make(map[types.PageId]int),
 		freeList:  free,
 		policy:    policy,
 		allocator: allocator,
@@ -76,7 +79,7 @@ func (bp *BufferPool) getFreeFrame() (int, error) {
 // FetchPage returns a pinned page from the buffer pool. If the page is not present, it is loaded from disk.
 func (bp *BufferPool) FetchPage(
 	ctx context.Context,
-	pageId page.PageId,
+	pageId types.PageId,
 ) (page.Page, error) {
 
 	bp.mu.Lock()
@@ -116,7 +119,7 @@ func (bp *BufferPool) FetchPage(
 }
 
 // UnpinPage decreases the pin count of a page. If dirty is true, the page is marked dirty.
-func (bp *BufferPool) UnpinPage(pageId page.PageId, dirty bool) error {
+func (bp *BufferPool) UnpinPage(pageId types.PageId, dirty bool) error {
 	bp.mu.Lock()
 	defer bp.mu.Unlock()
 
@@ -142,7 +145,7 @@ func (bp *BufferPool) UnpinPage(pageId page.PageId, dirty bool) error {
 	return nil
 }
 
-func (bp *BufferPool) FlushPage(pageId page.PageId) error {
+func (bp *BufferPool) FlushPage(pageId types.PageId) error {
 	frameid, ok := bp.pageTable[pageId]
 	if !ok {
 		return nil

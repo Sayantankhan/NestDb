@@ -5,6 +5,7 @@ import (
 	"nestdb/storage/disk"
 	"nestdb/storage/page"
 	"nestdb/storage/page/freelist"
+	"nestdb/storage/types"
 	"sync"
 )
 
@@ -33,7 +34,7 @@ func NewPageAllocator(dm disk.DiskManager) (*SimplePageAllocator, error) {
 	}, nil
 }
 
-func (pagealloc *SimplePageAllocator) AllocatePage() (page.PageId, error) {
+func (pagealloc *SimplePageAllocator) AllocatePage() (types.PageId, error) {
 	pagealloc.mu.Lock()
 	defer pagealloc.mu.Unlock()
 
@@ -48,7 +49,7 @@ func (pagealloc *SimplePageAllocator) AllocatePage() (page.PageId, error) {
 	return id, nil
 }
 
-func (pagealloc *SimplePageAllocator) FreePage(id page.PageId) error {
+func (pagealloc *SimplePageAllocator) FreePage(id types.PageId) error {
 	pagealloc.mu.Lock()
 	defer pagealloc.mu.Unlock()
 
@@ -56,7 +57,7 @@ func (pagealloc *SimplePageAllocator) FreePage(id page.PageId) error {
 	return nil
 }
 
-func (pagealloc *SimplePageAllocator) GetPage(id page.PageId) (page.Page, error) {
+func (pagealloc *SimplePageAllocator) GetPage(id types.PageId) (page.Page, error) {
 	raw, err := pagealloc.dm.ReadPage(id)
 	if err != nil {
 		return nil, err

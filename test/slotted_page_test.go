@@ -2,6 +2,7 @@ package test
 
 import (
 	"nestdb/storage/page"
+	"nestdb/storage/types"
 	"testing"
 )
 
@@ -76,7 +77,7 @@ func Test_SlottedPage_SerializeDeserialize(t *testing.T) {
 	assertNoError(t, err)
 
 	assertEqual(t, string(got), "database persist")
-	assertEqual(t, newPage.ID(), page.PageId(1))
+	assertEqual(t, newPage.ID(), types.PageId(1))
 }
 
 func Test_InvalidPageSlot(t *testing.T) {

@@ -1,10 +1,13 @@
 package allocator
 
-import "nestdb/storage/page"
+import (
+	"nestdb/storage/page"
+	"nestdb/storage/types"
+)
 
 type PageAllocator interface {
-	AllocatePage() (page.PageId, error)
-	FreePage(page.PageId) error
-	GetPage(page.PageId) (page.Page, error)
-	WritePage(page page.Page) error
+	AllocatePage() (types.PageId, error)
+	FreePage(types.PageId) error
+	GetPage(types.PageId) (page.Page, error)
+	WritePage(page.Page) error
 }

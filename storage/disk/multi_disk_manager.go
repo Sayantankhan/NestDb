@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"nestdb/internal/errors"
 	"nestdb/storage/page"
+	"nestdb/storage/types"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,7 +15,7 @@ const PagesPerFile = 1024 // 1024 * 4KB = 4MB per file
 type MultiFileDiskManager struct {
 	dir          string
 	pagesPerFile uint64
-	nextPageId   page.PageId
+	nextPageId   types.PageId
 	mu           sync.Mutex
 	files        map[uint64]*os.File
 }
@@ -67,7 +68,7 @@ func (dm *MultiFileDiskManager) recoverNextPageID() error {
 	}
 
 	// Assume all previous files are full
-	dm.nextPageId = page.PageId((maxFileID + 1) * dm.pagesPerFile)
+	dm.nextPageId = types.PageId((maxFileID + 1) * dm.pagesPerFile)
 	return nil
 }
 
@@ -110,7 +111,7 @@ func (dm *MultiFileDiskManager) GetFiles() ([]string, error) {
 	return files, nil
 }
 
-func (dm *MultiFileDiskManager) AllocatePageId() page.PageId {
+func (dm *MultiFileDiskManager) AllocatePageId() types.PageId {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 
@@ -119,7 +120,7 @@ func (dm *MultiFileDiskManager) AllocatePageId() page.PageId {
 	return id
 }
 
-func (dm *MultiFileDiskManager) WritePage(id page.PageId, data []byte) error {
+func (dm *MultiFileDiskManager) WritePage(id types.PageId, data []byte) error {
 	if len(data) != page.PageSize {
 		return errors.ErrInvalidPageSize
 	}
@@ -140,7 +141,7 @@ func (dm *MultiFileDiskManager) WritePage(id page.PageId, data []byte) error {
 	return err
 }
 
-func (dm *MultiFileDiskManager) ReadPage(id page.PageId) ([]byte, error) {
+func (dm *MultiFileDiskManager) ReadPage(id types.PageId) ([]byte, error) {
 	buf := make([]byte, page.PageSize)
 
 	fileId := uint64(id) / dm.pagesPerFile

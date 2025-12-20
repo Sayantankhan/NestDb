@@ -1,10 +1,10 @@
 package disk
 
-import "nestdb/storage/page"
+import "nestdb/storage/types"
 
 type DiskManager interface {
-	ReadPage(page.PageId) ([]byte, error)
-	WritePage(page.PageId, []byte) error
-	AllocatePageId() page.PageId
+	ReadPage(types.PageId) ([]byte, error)
+	WritePage(types.PageId, []byte) error
+	AllocatePageId() types.PageId
 	Close() error
 }

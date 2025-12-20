@@ -3,12 +3,13 @@ package freelist
 import (
 	"nestdb/storage/disk"
 	"nestdb/storage/page"
+	"nestdb/storage/types"
 	"sync"
 )
 
 type PersistentFreeList struct {
 	mu   sync.Mutex
-	list []page.PageId
+	list []types.PageId
 	dm   disk.DiskManager
 	meta *page.MetaPage
 }
@@ -30,7 +31,7 @@ func LoadFreeList(dm disk.DiskManager) (*PersistentFreeList, error) {
 	return fl, nil
 }
 
-func (f *PersistentFreeList) Pop() (page.PageId, bool) {
+func (f *PersistentFreeList) Pop() (types.PageId, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -45,7 +46,7 @@ func (f *PersistentFreeList) Pop() (page.PageId, bool) {
 	return id, true
 }
 
-func (f *PersistentFreeList) Push(id page.PageId) {
+func (f *PersistentFreeList) Push(id types.PageId) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
