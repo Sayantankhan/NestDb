@@ -1,0 +1,6 @@
+nextdb:
+  internal:
+    storage:
+      pagesPerFile: 1024   # 1024 pages × 4KB = 4MB per data file
+      page:
+        size: 4096         # fixed page size in bytes
