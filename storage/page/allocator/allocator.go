@@ -8,6 +8,7 @@ import (
 type PageAllocator interface {
 	AllocatePage() (types.PageId, error)
 	FreePage(types.PageId) error
+	GetOrCreatePage(types.PageId) (page.Page, error)
 	GetPage(types.PageId) (page.Page, error)
 	WritePage(page.Page) error
 }

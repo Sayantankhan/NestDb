@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"nestdb/internal/errors"
 	"nestdb/storage/types"
-	"nestdb/storage/wal"
 )
 
 /*
@@ -25,11 +24,12 @@ import (
 
    ===== Page Header Layout =======
    PageId				uint64		8
+   PageLSN         		types.LSN   8
    FreeSpaceOffset		uint16		2
    FreeSpaceSize		uint16		2
    RecordCount			uint16		2
    Padding				uint16		2
-   Total						    16 bytes
+   Total						    24 bytes
 
    ===== Slot Directory Layout ======
    Offset		uint16		2
@@ -38,7 +38,7 @@ import (
 */
 
 const (
-	PageHeaderSize = 16
+	PageHeaderSize = 24
 	SlotSize       = 4
 )
 
@@ -59,16 +59,6 @@ type Slot struct {
 type SlottedPage struct {
 	header PageHeader
 	data   [PageSize]byte
-}
-
-func (p *SlottedPage) String() string {
-	return fmt.Sprintf(
-		"SlottedPage{PageId=%d, Records=%d, FreeSpaceOffset=%d, FreeSpaceSize=%d}",
-		p.header.PageId,
-		p.header.RecordCount,
-		p.header.FreeSpaceOffset,
-		p.header.FreeSpaceSize,
-	)
 }
 
 func NewSlottedPage(pageId types.PageId) *SlottedPage {
@@ -119,35 +109,38 @@ func (p *SlottedPage) Insert(record []byte) (types.SlotId, error) {
 	return types.SlotId(slotId), nil
 }
 
-func (p *SlottedPage) InsertWithWal(wal *wal.Manager, record []byte) (types.SlotId, error) {
-	recordSize := len(record)
-	if p.IsFull(recordSize) {
-		return 0, errors.ErrPageFull
+func (p *SlottedPage) Update(slot types.SlotId, record []byte) error {
+	if slot >= types.SlotId(p.header.RecordCount) {
+		return errors.ErrSlotInvalid
 	}
 
-	offset := p.header.FreeSpaceOffset
-	copy(p.data[offset:offset+uint16(recordSize)], record)
+	slotPos := PageSize - int(slot+1)*SlotSize
+	offset := binary.LittleEndian.Uint16(p.data[slotPos : slotPos+2])
+	length := binary.LittleEndian.Uint16(p.data[slotPos+2 : slotPos+4])
 
-	// WAL delta for record payload
-	lsn := wal.AppendDelta(p.header.PageId, offset, record)
-	slotId := p.header.RecordCount
-	slotPos := PageSize - int(slotId+1)*SlotSize
+	newLen := uint16(len(record))
+	if newLen > length {
+		return errors.ErrNotEnoughSpace
+	}
 
-	var slotBuf [SlotSize]byte
-	copy(p.data[slotPos:slotPos+SlotSize], slotBuf[:])
-	binary.LittleEndian.PutUint16(slotBuf[0:2], offset)
-	binary.LittleEndian.PutUint16(slotBuf[2:4], uint16(recordSize))
+	copy(p.data[offset:offset+newLen], record)
+	// Zero out remaining bytes if record shrinks
+	if newLen < length {
+		zeroStart := offset + newLen
+		zeroEnd := offset + length
+		for i := zeroStart; i < zeroEnd; i++ {
+			p.data[i] = 0
+		}
+	}
 
-	lsn = wal.AppendDelta(p.header.PageId, uint16(slotPos), slotBuf[:])
-
-	p.header.FreeSpaceOffset += uint16(recordSize)
-	p.header.FreeSpaceSize -= uint16(recordSize + SlotSize)
-	p.header.RecordCount++
-
-	p.header.PageLSN = types.LSN(lsn)
+	// Update slot length
+	binary.LittleEndian.PutUint16(
+		p.data[slotPos+2:slotPos+4],
+		newLen,
+	)
 
 	p.writeHeader()
-	return types.SlotId(slotId), nil
+	return nil
 }
 
 func (p *SlottedPage) Get(slot types.SlotId) ([]byte, error) {
@@ -175,7 +168,25 @@ func (p *SlottedPage) Delete(slot types.SlotId) error {
 
 	slotPos := PageSize - int(slot+1)*SlotSize
 	binary.LittleEndian.PutUint16(p.data[slotPos+2:slotPos+4], 0)
+	fmt.Printf(
+		"Deleting slot-id=%d slot-pos=%d length-bytes=%v\n",
+		slot, slotPos, p.data[slotPos+2:slotPos+4],
+	)
+	p.writeHeader()
 	return nil
+}
+
+// --------------------------------------------------
+// Page Interface Implementation
+// --------------------------------------------------
+
+func (p *SlottedPage) PageLSN() types.LSN {
+	return p.header.PageLSN
+}
+
+func (p *SlottedPage) SetPageLSN(lsn types.LSN) {
+	p.header.PageLSN = lsn
+	p.writeHeader()
 }
 
 func (p *SlottedPage) Serialize() []byte {
@@ -194,16 +205,37 @@ func (p *SlottedPage) Deserialize(buf []byte) error {
 	return nil
 }
 
+// --------------------------------------------------
+// Header Helpers
+// --------------------------------------------------
+
 func (p *SlottedPage) writeHeader() {
 	binary.LittleEndian.PutUint64(p.data[0:8], uint64(p.header.PageId))
-	binary.LittleEndian.PutUint16(p.data[8:10], p.header.FreeSpaceOffset)
-	binary.LittleEndian.PutUint16(p.data[10:12], p.header.FreeSpaceSize)
-	binary.LittleEndian.PutUint16(p.data[12:14], p.header.RecordCount)
+	binary.LittleEndian.PutUint64(p.data[8:16], uint64(p.header.PageLSN))
+	binary.LittleEndian.PutUint16(p.data[16:18], p.header.FreeSpaceOffset)
+	binary.LittleEndian.PutUint16(p.data[18:20], p.header.FreeSpaceSize)
+	binary.LittleEndian.PutUint16(p.data[20:22], p.header.RecordCount)
 }
 
 func (p *SlottedPage) readHeader() {
 	p.header.PageId = types.PageId(binary.LittleEndian.Uint64(p.data[0:8]))
-	p.header.FreeSpaceOffset = binary.LittleEndian.Uint16(p.data[8:10])
-	p.header.FreeSpaceSize = binary.LittleEndian.Uint16(p.data[10:12])
-	p.header.RecordCount = binary.LittleEndian.Uint16(p.data[12:14])
+	p.header.PageLSN = types.LSN(binary.LittleEndian.Uint64(p.data[8:16]))
+	p.header.FreeSpaceOffset = binary.LittleEndian.Uint16(p.data[16:18])
+	p.header.FreeSpaceSize = binary.LittleEndian.Uint16(p.data[18:20])
+	p.header.RecordCount = binary.LittleEndian.Uint16(p.data[20:22])
+}
+
+// --------------------------------------------------
+// Debug
+// --------------------------------------------------
+
+func (p *SlottedPage) String() string {
+	return fmt.Sprintf(
+		"SlottedPage{PageId=%d, Records=%d, FreeOffset=%d, FreeSize=%d, LSN=%d}",
+		p.header.PageId,
+		p.header.RecordCount,
+		p.header.FreeSpaceOffset,
+		p.header.FreeSpaceSize,
+		p.header.PageLSN,
+	)
 }

@@ -2,7 +2,6 @@ package page
 
 import (
 	"nestdb/storage/types"
-	"nestdb/storage/wal"
 )
 
 const (
@@ -16,8 +15,8 @@ type Page interface {
 	ID() types.PageId
 
 	Insert(record []byte) (types.SlotId, error)
-	InsertWithWal(wal *wal.Manager, record []byte) (types.SlotId, error)
 	Get(slot types.SlotId) ([]byte, error)
+	Update(slot types.SlotId, record []byte) error
 	Delete(slot types.SlotId) error
 
 	FreeSpace() uint16
@@ -27,4 +26,7 @@ type Page interface {
 
 	Serialize() []byte
 	Deserialize([]byte) error
+
+	PageLSN() types.LSN
+	SetPageLSN(types.LSN)
 }

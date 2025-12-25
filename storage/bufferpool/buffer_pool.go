@@ -2,6 +2,7 @@ package bufferpool
 
 import (
 	"context"
+	"fmt"
 	"nestdb/internal/errors"
 	"nestdb/storage/page"
 	"nestdb/storage/page/allocator"
@@ -36,6 +37,11 @@ func NewBufferPool(
 		free[i] = i
 	}
 
+	walMgr, err := wal.NewManager()
+	if err != nil {
+		fmt.Printf("error %s", err)
+	}
+
 	return &BufferPool{
 		size:      size,
 		frames:    make([]Frame, size),
@@ -43,7 +49,20 @@ func NewBufferPool(
 		freeList:  free,
 		policy:    policy,
 		allocator: allocator,
+		wal:       walMgr,
 	}
+}
+
+func (bp *BufferPool) WalManager() *wal.Manager {
+	return bp.wal
+}
+
+// ensureWALDurable enforces WAL-before-flush for a page.
+func (bp *BufferPool) ensureWALDurable(pageLSN types.LSN) error {
+	if pageLSN > bp.wal.DurableLSN() {
+		return bp.wal.FlushUpTo(pageLSN)
+	}
+	return nil
 }
 
 // getFreeFrame returns a free frame ID, evicting if necessary.
@@ -64,9 +83,14 @@ func (bp *BufferPool) getFreeFrame() (int, error) {
 	frame := &bp.frames[victim]
 
 	// Flush dirty page
-	if frame.Dirty {
+	fmt.Print("Ensuring WAL Durablility")
+	if frame.Dirty && frame.Page != nil {
+		pageLSN := frame.Page.PageLSN()
+		if err := bp.ensureWALDurable(pageLSN); err != nil {
+			return 0, err
+		}
 		if err := bp.allocator.WritePage(frame.Page); err != nil {
-			return 0, nil
+			return 0, err
 		}
 	}
 
@@ -118,6 +142,90 @@ func (bp *BufferPool) FetchPage(
 	return page, nil
 }
 
+func (bp *BufferPool) NewPage(
+	ctx context.Context,
+) (types.PageId, page.Page, error) {
+	bp.mu.Lock()
+	defer bp.mu.Unlock()
+	// Allocate page id from allocator
+	pageId, err := bp.allocator.AllocatePage()
+	if err != nil {
+		return 0, nil, err
+	}
+
+	frameId, err := bp.getFreeFrame()
+	if err != nil {
+		return 0, nil, err
+	}
+
+	// Create new empty page
+	pg := page.NewSlottedPage(pageId)
+
+	bp.frames[frameId] = Frame{
+		PageId:   pageId,
+		Page:     pg,
+		PinCount: 1,
+		Dirty:    true, // new page is dirty
+	}
+
+	bp.pageTable[pageId] = frameId
+	bp.policy.Pin(frameId)
+
+	return pageId, pg, nil
+}
+
+func (bp *BufferPool) InsertRecord(
+	ctx context.Context,
+	pageId types.PageId,
+	record []byte,
+) (types.SlotId, error) {
+
+	pg, err := bp.FetchPage(ctx, pageId)
+	if err != nil {
+		return 0, err
+	}
+
+	lsn := bp.wal.AppendInsert(pageId, record)
+
+	slot, err := pg.Insert(record)
+	if err != nil {
+		return 0, err
+	}
+
+	pg.SetPageLSN(lsn)
+
+	if err := bp.UnpinPage(pageId, true); err != nil {
+		return 0, err
+	}
+
+	return slot, nil
+}
+
+func (bp *BufferPool) DeleteRecord(
+	ctx context.Context,
+	pageId types.PageId,
+	slotId types.SlotId,
+) error {
+	pg, err := bp.FetchPage(ctx, pageId)
+	if err != nil {
+		return err
+	}
+
+	lsn := bp.wal.AppendDelete(pageId, slotId)
+
+	if err := pg.Delete(slotId); err != nil {
+		return err
+	}
+
+	pg.SetPageLSN(lsn)
+
+	if err := bp.UnpinPage(pageId, true); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 // UnpinPage decreases the pin count of a page. If dirty is true, the page is marked dirty.
 func (bp *BufferPool) UnpinPage(pageId types.PageId, dirty bool) error {
 	bp.mu.Lock()
@@ -145,20 +253,32 @@ func (bp *BufferPool) UnpinPage(pageId types.PageId, dirty bool) error {
 	return nil
 }
 
+// FlushPage flushes a single page to disk, enforcing WAL-before-flush.
 func (bp *BufferPool) FlushPage(pageId types.PageId) error {
+	bp.mu.Lock()
+	defer bp.mu.Unlock()
+
 	frameid, ok := bp.pageTable[pageId]
 	if !ok {
 		return nil
 	}
 
 	frame := &bp.frames[frameid]
-	if frame.Dirty {
-		if err := bp.allocator.WritePage(frame.Page); err != nil {
-			return err
-		}
-		frame.Dirty = false
+	if !frame.Dirty || frame.Page == nil {
+		return nil
 	}
 
+	// WAL-before-flush
+	pageLSN := frame.Page.PageLSN()
+	if err := bp.ensureWALDurable(pageLSN); err != nil {
+		return err
+	}
+
+	if err := bp.allocator.WritePage(frame.Page); err != nil {
+		return err
+	}
+
+	frame.Dirty = false
 	return nil
 }
 
@@ -168,6 +288,10 @@ func (bp *BufferPool) FlushAll() error {
 
 	for _, frame := range bp.frames {
 		if frame.Page != nil && frame.Dirty {
+			pageLSN := frame.Page.PageLSN()
+			if err := bp.ensureWALDurable(pageLSN); err != nil {
+				return err
+			}
 			if err := bp.allocator.WritePage(frame.Page); err != nil {
 				return err
 			}

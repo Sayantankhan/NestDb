@@ -71,6 +71,21 @@ func (pagealloc *SimplePageAllocator) GetPage(id types.PageId) (page.Page, error
 	return page, nil
 }
 
+func (pagealloc *SimplePageAllocator) GetOrCreatePage(id types.PageId) (page.Page, error) {
+	existing_page, err := pagealloc.GetPage(id)
+	if err == nil {
+		return existing_page, nil
+	}
+
+	new_page := page.NewSlottedPage(id)
+
+	if err := pagealloc.WritePage(new_page); err != nil {
+		return nil, err
+	}
+
+	return new_page, nil
+}
+
 func (pagealloc *SimplePageAllocator) WritePage(page page.Page) error {
 	data := page.Serialize()
 	return pagealloc.dm.WritePage(page.ID(), data)
