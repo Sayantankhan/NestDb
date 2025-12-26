@@ -1,7 +1,11 @@
 package wal
 
 import (
+	"encoding/binary"
 	"fmt"
+	"io"
+	"nestdb/internal/config"
+	"nestdb/internal/utitlity"
 	"nestdb/storage/types"
 )
 
@@ -20,22 +24,67 @@ const (
 
 // WALRecord represents a redo-only log record.
 type WALRecord struct {
-	LSN    types.LSN
 	Type   RecordType
 	PageId types.PageId
 	SlotId types.SlotId
-	Offset uint16
-	Length uint16
+	Length uint32
 	Data   []byte
 }
 
 func (record *WALRecord) String() string {
 	return fmt.Sprintf(
-		"WALRecord{LSN=%d, Type=%d, PageId=%d, Offset=%d Length=%d}",
-		record.LSN,
+		"WALRecord{Type=%d, PageId=%d, SlotId=%d, Length=%d}",
 		record.Type,
 		record.PageId,
-		record.Offset,
+		record.SlotId,
 		record.Length,
 	)
+}
+
+func (m *Manager) appendToWAL(record *WALRecord) (types.LSN, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Get WAL offset BEFORE writing
+	offset64, err := m.file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	offset := uint32(offset64)
+
+	// Rotate Segment if needed
+	if offset >= config.WALSegmentSize {
+		m.file.Close()
+		m.segment++
+		m.file, err = utitlity.CreateFile(m.dir, walSegementName(m.segment))
+		if err != nil {
+			return 0, err
+		}
+		offset = 0
+	}
+
+	// Create LSN (segment, offset)
+	lsn := types.MakeLSN(m.segment, offset)
+
+	// Write record
+	if err := binary.Write(m.file, binary.LittleEndian, record.Type); err != nil {
+		return 0, err
+	}
+	if err := binary.Write(m.file, binary.LittleEndian, record.PageId); err != nil {
+		return 0, err
+	}
+	if err := binary.Write(m.file, binary.LittleEndian, record.SlotId); err != nil {
+		return 0, err
+	}
+
+	if record.Data != nil {
+		if err := binary.Write(m.file, binary.LittleEndian, uint32(len(record.Data))); err != nil {
+			return 0, err
+		}
+		if _, err := m.file.Write(record.Data); err != nil {
+			return 0, err
+		}
+	}
+
+	return lsn, nil
 }

@@ -40,6 +40,7 @@ func NewBufferPool(
 	walMgr, err := wal.NewManager()
 	if err != nil {
 		fmt.Printf("error %s", err)
+		panic(err)
 	}
 
 	return &BufferPool{
@@ -55,14 +56,6 @@ func NewBufferPool(
 
 func (bp *BufferPool) WalManager() *wal.Manager {
 	return bp.wal
-}
-
-// ensureWALDurable enforces WAL-before-flush for a page.
-func (bp *BufferPool) ensureWALDurable(pageLSN types.LSN) error {
-	if pageLSN > bp.wal.DurableLSN() {
-		return bp.wal.FlushUpTo(pageLSN)
-	}
-	return nil
 }
 
 // getFreeFrame returns a free frame ID, evicting if necessary.
@@ -83,12 +76,9 @@ func (bp *BufferPool) getFreeFrame() (int, error) {
 	frame := &bp.frames[victim]
 
 	// Flush dirty page
-	fmt.Print("Ensuring WAL Durablility")
+	fmt.Print("Ensuring WAL Durablility \n")
 	if frame.Dirty && frame.Page != nil {
-		pageLSN := frame.Page.PageLSN()
-		if err := bp.ensureWALDurable(pageLSN); err != nil {
-			return 0, err
-		}
+
 		if err := bp.allocator.WritePage(frame.Page); err != nil {
 			return 0, err
 		}
@@ -268,12 +258,6 @@ func (bp *BufferPool) FlushPage(pageId types.PageId) error {
 		return nil
 	}
 
-	// WAL-before-flush
-	pageLSN := frame.Page.PageLSN()
-	if err := bp.ensureWALDurable(pageLSN); err != nil {
-		return err
-	}
-
 	if err := bp.allocator.WritePage(frame.Page); err != nil {
 		return err
 	}
@@ -288,10 +272,6 @@ func (bp *BufferPool) FlushAll() error {
 
 	for _, frame := range bp.frames {
 		if frame.Page != nil && frame.Dirty {
-			pageLSN := frame.Page.PageLSN()
-			if err := bp.ensureWALDurable(pageLSN); err != nil {
-				return err
-			}
 			if err := bp.allocator.WritePage(frame.Page); err != nil {
 				return err
 			}

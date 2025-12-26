@@ -1,31 +1,45 @@
 package wal
 
 import (
-	"encoding/binary"
+	"fmt"
 	"nestdb/internal/config"
+	"nestdb/internal/utitlity"
 	"nestdb/storage/types"
 	"os"
 	"sync"
 )
 
 type Manager struct {
-	lsnGen *LSNGenerator
-	// logs       []*WALRecord
-	file       *os.File
-	mu         sync.Mutex // in memory
-	durableLSN types.LSN  // durability tracking
+	file    *os.File
+	dir     string
+	segment uint32
+	mu      sync.Mutex // in memory
 }
 
 func NewManager() (*Manager, error) {
-	f, err := os.OpenFile(config.WAL_FILE_LOCAION, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0644)
-	if err != nil {
+	if err := utitlity.CreateDirectory(config.WAL_DIRECTORY); err != nil {
 		return nil, err
 	}
 
-	return &Manager{
-		lsnGen: NewLSNGenerator(0),
-		file:   f,
-	}, err
+	seg := uint32(1)
+	entries, _ := os.ReadDir(config.WAL_DIRECTORY)
+	for _, e := range entries {
+		var s uint32
+		if _, err := fmt.Sscanf(e.Name(), "wal_%06d.log", &s); err == nil {
+			if s >= seg {
+				seg = s
+			}
+		}
+	}
+
+	m := &Manager{
+		dir: config.WAL_DIRECTORY,
+	}
+
+	if err := m.openSegment(seg); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 func (m *Manager) File() *os.File {
@@ -33,113 +47,82 @@ func (m *Manager) File() *os.File {
 }
 
 // On Disk WAL Layout
-// | LSN (8) | PageId (8) | Offset (2) | Length (2) | Data (N) |
-func (m *Manager) AppendDelta(pageId types.PageId, offset uint16, data []byte) types.LSN {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	lsn := m.lsnGen.Next()
-
-	binary.Write(m.file, binary.LittleEndian, types.LSN(lsn))
-	binary.Write(m.file, binary.LittleEndian, types.PageId(pageId))
-	binary.Write(m.file, binary.LittleEndian, uint16(offset))
-	binary.Write(m.file, binary.LittleEndian, uint16(len(data)))
-	_, err := m.file.Write(data)
-	if err != nil {
-		panic(err)
-	}
-	return lsn
-}
-
-// On Disk WAL Layout
-// | LSN (8) | RecordType () | PageId (8) | Length (2) | Data (N) |
+// | RecordType () | PageId (8) | Data (N) |
 func (m *Manager) AppendInsert(pageId types.PageId, record []byte) types.LSN {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
-	lsn := m.lsnGen.Next()
+	lsn, _ := m.appendToWAL(&WALRecord{
+		Type:   RecordInsert,
+		PageId: types.PageId(pageId),
+		Data:   record,
+	})
 
-	binary.Write(m.file, binary.LittleEndian, types.LSN(lsn))
-	binary.Write(m.file, binary.LittleEndian, RecordInsert)
-	binary.Write(m.file, binary.LittleEndian, types.PageId(pageId))
-
-	binary.Write(m.file, binary.LittleEndian, uint32(len(record)))
-	m.file.Write(record)
 	return lsn
 }
 
 // On Disk WAL Layout
-// | LSN (8) | RecordType () | PageId (8) | SlotId () | Length (2) | Data (N) |
+// | RecordType () | PageId (8) | SlotId () | Data (N) |
 func (m *Manager) AppendUpdate(pageId types.PageId, slotId types.SlotId, record []byte) types.LSN {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
-	lsn := m.lsnGen.Next()
-
-	binary.Write(m.file, binary.LittleEndian, types.LSN(lsn))
-	binary.Write(m.file, binary.LittleEndian, RecordUpdate)
-	binary.Write(m.file, binary.LittleEndian, types.PageId(pageId))
-	binary.Write(m.file, binary.LittleEndian, slotId)
-
-	binary.Write(m.file, binary.LittleEndian, uint32(len(record)))
-	m.file.Write(record)
+	lsn, _ := m.appendToWAL(&WALRecord{
+		Type:   RecordUpdate,
+		PageId: types.PageId(pageId),
+		SlotId: types.SlotId(slotId),
+		Data:   record,
+	})
 
 	return lsn
 }
 
 // On Disk WAL Layout
-// | LSN (8) | RecordType () | PageId (8) | SlotId () |
+// | RecordType () | PageId (8) | SlotId () |
 func (m *Manager) AppendDelete(pageId types.PageId, slotId types.SlotId) types.LSN {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
-	lsn := m.lsnGen.Next()
-
-	binary.Write(m.file, binary.LittleEndian, lsn)
-	binary.Write(m.file, binary.LittleEndian, RecordDelete)
-	binary.Write(m.file, binary.LittleEndian, pageId)
-	binary.Write(m.file, binary.LittleEndian, slotId)
+	lsn, _ := m.appendToWAL(&WALRecord{
+		Type:   RecordDelete,
+		PageId: types.PageId(pageId),
+		SlotId: types.SlotId(slotId),
+	})
 
 	return lsn
 }
 
-// func (m *Manager) LastLSN() types.LSN {
+func (m *Manager) FlushToDisk(lsn types.LSN) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.Sync()
+}
+
+// func (m *Manager) Truncate(lsn types.LSN) error {
 // 	m.mu.Lock()
 // 	defer m.mu.Unlock()
 
-// 	if len(m.logs) == 0 {
-// 		return 0
+// 	// rotate to new segment
+// 	if err := m.file.Close(); err != nil {
+// 		return err
 // 	}
-// 	return m.logs[len(m.logs)-1].LSN
-// }
 
-func (m *Manager) FlushUpTo(lsn types.LSN) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// 	m.currentSegment++
+// 	if err := m.openSegment(m.currentSegment); err != nil {
+// 		return err
+// 	}
 
-	// simulate fsync by marking durable
-	if lsn <= m.durableLSN {
-		return nil
-	}
+// 	// delete older segments
+// 	files, err := os.ReadDir(m.dir)
+// 	if err != nil {
+// 		return err
+// 	}
 
-	if err := m.file.Sync(); err != nil {
-		return err
-	}
+// 	for _, f := range files {
+// 		var seg uint64
+// 		if _, err := fmt.Sscanf(f.Name(), "wal_%06d.log", &seg); err == nil {
+// 			if seg < m.currentSegment {
+// 				_ = os.Remove(filepath.Join(m.dir, f.Name()))
+// 			}
+// 		}
+// 	}
 
-	m.durableLSN = lsn
-	return nil
-}
-
-func (m *Manager) DurableLSN() types.LSN {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.durableLSN
-}
-
-// func (m *Manager) Records() []*WALRecord {
-// 	m.mu.Lock()
-// 	defer m.mu.Unlock()
-// 	return append([]*WALRecord(nil), m.logs...)
+// 	return nil
 // }
 
 func (walMgr *Manager) Sync() error {
