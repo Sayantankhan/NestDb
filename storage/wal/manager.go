@@ -7,13 +7,19 @@ import (
 	"nestdb/storage/types"
 	"os"
 	"sync"
+	"time"
 )
 
 type Manager struct {
 	file    *os.File
 	dir     string
 	segment uint32
-	mu      sync.Mutex // in memory
+
+	mu sync.Mutex // in memory
+
+	// adding group commit
+	waiters []Waiter
+	flushCh chan struct{}
 }
 
 func NewManager() (*Manager, error) {
@@ -33,12 +39,15 @@ func NewManager() (*Manager, error) {
 	}
 
 	m := &Manager{
-		dir: config.WAL_DIRECTORY,
+		dir:     config.WAL_DIRECTORY,
+		flushCh: make(chan struct{}, 1),
 	}
 
 	if err := m.openSegment(seg); err != nil {
 		return nil, err
 	}
+
+	go m.flushBg()
 	return m, nil
 }
 
@@ -93,41 +102,54 @@ func (m *Manager) FlushToDisk(lsn types.LSN) error {
 	return m.Sync()
 }
 
-// func (m *Manager) Truncate(lsn types.LSN) error {
-// 	m.mu.Lock()
-// 	defer m.mu.Unlock()
+func (walMgr *Manager) WaitForLSN(lsn types.LSN) error {
+	done := make(chan struct{})
 
-// 	// rotate to new segment
-// 	if err := m.file.Close(); err != nil {
-// 		return err
-// 	}
+	walMgr.mu.Lock()
+	walMgr.waiters = append(walMgr.waiters, Waiter{lsn: lsn, done: done})
+	walMgr.mu.Unlock()
 
-// 	m.currentSegment++
-// 	if err := m.openSegment(m.currentSegment); err != nil {
-// 		return err
-// 	}
+	select {
+	case walMgr.flushCh <- struct{}{}:
+	default:
+	}
 
-// 	// delete older segments
-// 	files, err := os.ReadDir(m.dir)
-// 	if err != nil {
-// 		return err
-// 	}
-
-// 	for _, f := range files {
-// 		var seg uint64
-// 		if _, err := fmt.Sscanf(f.Name(), "wal_%06d.log", &seg); err == nil {
-// 			if seg < m.currentSegment {
-// 				_ = os.Remove(filepath.Join(m.dir, f.Name()))
-// 			}
-// 		}
-// 	}
-
-// 	return nil
-// }
+	<-done
+	return nil
+}
 
 func (walMgr *Manager) Sync() error {
 	if walMgr.file == nil {
 		return nil
 	}
 	return walMgr.file.Sync()
+}
+
+func (walMgr *Manager) flushBg() {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-walMgr.flushCh:
+			walMgr.doSync()
+		case <-ticker.C:
+			walMgr.doSync()
+		}
+	}
+}
+
+func (walMgr *Manager) doSync() {
+	walMgr.mu.Lock()
+	defer walMgr.mu.Unlock()
+
+	if err := walMgr.Sync(); err != nil {
+		panic(err)
+	}
+
+	for _, w := range walMgr.waiters {
+		close(w.done)
+	}
+
+	walMgr.waiters = nil
 }
