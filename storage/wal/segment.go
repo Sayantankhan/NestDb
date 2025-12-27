@@ -11,7 +11,7 @@ const SEGMENT_LOG = "wal_%06d.log"
 
 func (m *Manager) openSegment(seg uint32) error {
 	path := filepath.Join(m.dir, walSegementName(seg))
-	f, err := utitlity.OpenFile(path)
+	f, err := utitlity.OpenFile_CRWA(path)
 
 	if err != nil {
 		return err

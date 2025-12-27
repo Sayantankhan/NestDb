@@ -53,7 +53,7 @@ func (m *Manager) appendToWAL(record *WALRecord) (types.LSN, error) {
 	offset := uint32(offset64)
 
 	// Rotate Segment if needed
-	if offset >= config.WALSegmentSize {
+	if offset >= config.WAL_SEGMENT_SIZE {
 		m.file.Close()
 		m.segment++
 		m.file, err = utitlity.CreateFile(m.dir, walSegementName(m.segment))

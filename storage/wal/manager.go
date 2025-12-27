@@ -65,6 +65,8 @@ func (m *Manager) AppendInsert(pageId types.PageId, record []byte) types.LSN {
 		Data:   record,
 	})
 
+	fmt.Printf("WAL Append Insert lsn %v \n", lsn)
+
 	return lsn
 }
 

@@ -2,51 +2,56 @@ package checkpoint
 
 import (
 	"encoding/binary"
+	"nestdb/internal/errors"
+	"nestdb/internal/utitlity"
 	"nestdb/storage/types"
-	"os"
-	"path/filepath"
 )
 
 type CheckPoint struct {
-	LSN types.LSN
+	lsn      types.LSN
+	filePath string
 }
 
-func (m *Manager) getCheckpointLocation() string {
-	path := filepath.Join(m.dir, "checkpoint.meta")
-	return path
-}
+func (checkpoint *CheckPoint) Load() (types.LSN, error) {
+	f, err := utitlity.OpenFile(checkpoint.filePath)
+	defer utitlity.CloseFile(f)
 
-func (m *Manager) loadCheckpoint() error {
-	path := m.getCheckpointLocation()
-
-	f, err := os.Open(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			m.checkpointLSN = 0
-			return nil
+		if err == errors.ErrFileNotExists {
+			checkpoint.lsn = 0
+		} else {
+			return 0, err
 		}
+	} else {
+		var lsn types.LSN
+		if err := binary.Read(f, binary.LittleEndian, &lsn); err != nil {
+			return 0, err
+		}
+		checkpoint.lsn = lsn
+	}
+	return checkpoint.lsn, err
+}
+
+func (checkpoint *CheckPoint) Persist(lsn types.LSN) error {
+	f, err := utitlity.OpenFile_CWT(checkpoint.filePath)
+	defer utitlity.CloseFile(f)
+
+	if err != nil {
 		return err
 	}
 
-	defer f.Close()
-
-	var lsn uint64
-	if err := binary.Read(f, binary.LittleEndian, &lsn); err != nil {
+	if err := binary.Write(f, binary.LittleEndian, lsn); err != nil {
 		return err
 	}
 
-	m.checkpointLSN = types.LSN(lsn)
+	if err := f.Sync(); err != nil {
+		return err
+	}
+
+	checkpoint.lsn = lsn
 	return nil
 }
 
-func (m *Manager) persistCheckpoint(lsn types.LSN) error {
-	path := m.getCheckpointLocation()
-
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	return binary.Write(f, binary.LittleEndian, uint64(lsn))
+func (checkpoint *CheckPoint) LSN() types.LSN {
+	return checkpoint.lsn
 }

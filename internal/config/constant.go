@@ -6,7 +6,7 @@ const (
 	WAL_DIRECTORY             = "data"
 	WAL_DURABLE_FILE          = "durable.meta"
 
-	CHECKPOINT_META_FILE_LOCATION = "checkpoint/"
+	CHECKPOINT_META_FILE = "data/checkpoint/checkpoint.meta"
 
-	WALSegmentSize uint32 = 1 << 20 // 1MB
+	WAL_SEGMENT_SIZE uint32 = 1 << 20 // 1MB
 )

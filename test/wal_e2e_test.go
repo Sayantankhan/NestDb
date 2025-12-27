@@ -102,7 +102,7 @@ func TestWAL_CreateWriteRecover(t *testing.T) {
 	)
 
 	log.Info("Running WAL REDO recovery")
-	assertNoError(t, bp2.WalManager().RecoverState(pa2))
+	assertNoError(t, bp2.WalManager().RecoverStateFromCheckpoint(0, pa2))
 
 	pgA, err := pa2.GetPage(pageAId)
 	assertNoError(t, err)
@@ -150,7 +150,7 @@ func TestWAL_CreateWriteRecover(t *testing.T) {
 	)
 
 	log.Info("Running WAL REDO recovery")
-	assertNoError(t, bp3.WalManager().RecoverState(pa3))
+	assertNoError(t, bp3.WalManager().RecoverStateFromCheckpoint(0, pa3))
 
 	pgA1, err := pa3.GetPage(pageAId)
 	assertNoError(t, err)

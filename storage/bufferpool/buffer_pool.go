@@ -281,3 +281,35 @@ func (bp *BufferPool) FlushAll() error {
 
 	return nil
 }
+
+func (bp *BufferPool) FlushAllAndGetLastLSN() (types.LSN, error) {
+	bp.mu.Lock()
+	defer bp.mu.Unlock()
+
+	var maxLSN types.LSN
+
+	for _, frame := range bp.frames {
+		if frame.IsEmpty() || !frame.IsDirty() {
+			continue
+		}
+
+		pageLSN := frame.Page.PageLSN()
+
+		// WAL-before-data
+		if err := bp.wal.WaitForLSN(pageLSN); err != nil {
+			return 0, err
+		}
+
+		if err := bp.allocator.WritePage(frame.Page); err != nil {
+			return 0, err
+		}
+
+		frame.Dirty = false
+
+		if pageLSN > maxLSN {
+			maxLSN = pageLSN
+		}
+	}
+
+	return maxLSN, nil
+}

@@ -37,7 +37,118 @@ func (m *Manager) listSegements() ([]uint32, error) {
 
 }
 
-func (m *Manager) RecoverState(alloc *allocator.SimplePageAllocator) error {
+// func (m *Manager) RecoverState(alloc *allocator.SimplePageAllocator) error {
+// 	segs, err := m.listSegements()
+// 	if err != nil {
+// 		return err
+// 	}
+
+// 	for _, seg := range segs {
+// 		path := filepath.Join(m.dir, walSegementName(seg))
+
+// 		f, err := os.Open(path)
+// 		defer f.Close()
+// 		if err != nil {
+// 			return err
+// 		}
+
+// 		if err := m.replaySegment(f, seg, alloc); err != nil {
+// 			return err
+// 		}
+// 	}
+
+// 	return nil
+// }
+
+// Recover replays WAL records onto disk pages (REDO-only).
+func (walMgr *Manager) replaySegment(file *os.File, seg uint32, checkpointLSN types.LSN, alloc *allocator.SimplePageAllocator) error {
+
+	for {
+		offset64, err := file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return err
+		}
+
+		offset := uint32(offset64)
+		// construct LSN
+		recLSN := types.MakeLSN(seg, offset)
+
+		var rtype RecordType
+		if err := binary.Read(file, binary.LittleEndian, &rtype); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+
+		var pid types.PageId
+		if err := binary.Read(file, binary.LittleEndian, &pid); err != nil {
+			return err
+		}
+
+		var slot types.SlotId
+		if err := binary.Read(file, binary.LittleEndian, &slot); err != nil {
+			return err
+		}
+
+		pg, err := alloc.GetOrCreatePage(pid)
+		if err != nil {
+			return err
+		}
+
+		switch rtype {
+
+		case RecordInsert:
+			var size uint32
+			if err := binary.Read(file, binary.LittleEndian, &size); err != nil {
+				return err
+			}
+
+			data := make([]byte, size)
+			io.ReadFull(file, data)
+
+			fmt.Printf("Segment %v offset %v || Rec LSN %v, Checkpoint LSN %v, Page LSN %v \n", seg, offset, recLSN, checkpointLSN, pg.PageLSN())
+			if recLSN <= checkpointLSN || pg.PageLSN() >= recLSN {
+				continue
+			}
+
+			pg.Insert(data)
+			alloc.WritePage(pg)
+
+		case RecordUpdate:
+			var size uint32
+			if err := binary.Read(file, binary.LittleEndian, &size); err != nil {
+				return err
+			}
+
+			data := make([]byte, size)
+			io.ReadFull(file, data)
+
+			if recLSN <= checkpointLSN || pg.PageLSN() >= recLSN {
+				continue
+			}
+
+			pg.Update(slot, data)
+			alloc.WritePage(pg)
+
+		case RecordDelete:
+			if recLSN <= checkpointLSN || pg.PageLSN() >= recLSN {
+				continue
+			}
+
+			fmt.Printf("Deleting slot-id=%d Page=%v\n", slot, pg)
+			if err := pg.Delete(slot); err != nil {
+				return err
+			}
+
+			if err := alloc.WritePage(pg); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (m *Manager) RecoverStateFromCheckpoint(checkpointLSN types.LSN, alloc *allocator.SimplePageAllocator) error {
 	segs, err := m.listSegements()
 	if err != nil {
 		return err
@@ -52,95 +163,11 @@ func (m *Manager) RecoverState(alloc *allocator.SimplePageAllocator) error {
 			return err
 		}
 
-		if err := m.replaySegment(f, seg, alloc); err != nil {
+		if err := m.replaySegment(f, seg, checkpointLSN, alloc); err != nil {
 			return err
 		}
-	}
 
+		f.Close()
+	}
 	return nil
-}
-
-// Recover replays WAL records onto disk pages (REDO-only).
-func (walMgr *Manager) replaySegment(file *os.File, seg uint32, alloc *allocator.SimplePageAllocator) error {
-
-	for {
-		offset64, err := file.Seek(0, io.SeekCurrent)
-		if err != nil {
-			return err
-		}
-
-		offset := uint32(offset64)
-		// construct LSN
-		recLSN := types.MakeLSN(seg, offset)
-
-		var rtype RecordType
-		if err := binary.Read(walMgr.file, binary.LittleEndian, &rtype); err != nil {
-			if err == io.EOF {
-				return nil
-			}
-			return err
-		}
-
-		var pid types.PageId
-		if err := binary.Read(walMgr.file, binary.LittleEndian, &pid); err != nil {
-			return err
-		}
-
-		var slot types.SlotId
-		if err := binary.Read(walMgr.file, binary.LittleEndian, &slot); err != nil {
-			return err
-		}
-
-		pg, err := alloc.GetOrCreatePage(pid)
-		if err != nil {
-			return err
-		}
-
-		if pg.PageLSN() >= recLSN {
-			continue
-		}
-
-		switch rtype {
-
-		case RecordInsert:
-
-			var size uint32
-			if err := binary.Read(walMgr.file, binary.LittleEndian, &size); err != nil {
-				return err
-			}
-
-			data := make([]byte, size)
-			io.ReadFull(walMgr.file, data)
-
-			pg.Insert(data)
-			alloc.WritePage(pg)
-
-		case RecordUpdate:
-
-			var size uint32
-			if err := binary.Read(walMgr.file, binary.LittleEndian, &size); err != nil {
-				return err
-			}
-
-			data := make([]byte, size)
-			io.ReadFull(walMgr.file, data)
-
-			pg.Update(slot, data)
-			alloc.WritePage(pg)
-
-		case RecordDelete:
-
-			// this condition needs to be changed in checkpointing, LSM is the only way to determine whether we should take a change or not
-			// pg.PageLSN() == lsn
-
-			fmt.Printf("Deleting slot-id=%d Page=%v\n", slot, pg)
-			if err := pg.Delete(slot); err != nil {
-				return err
-			}
-
-			if err := alloc.WritePage(pg); err != nil {
-				return err
-			}
-		}
-	}
 }

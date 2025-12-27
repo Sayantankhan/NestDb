@@ -12,4 +12,6 @@ var (
 	ErrNoFreeFrame        = errors.New("no free frame available")
 	ErrPageBufferNotFound = errors.New("page not found in buffer pool")
 	ErrInvalidUnpin       = errors.New("unpin called on unpinned page")
+
+	ErrFileNotExists = errors.New("File Not Exists")
 )
