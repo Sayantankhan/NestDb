@@ -3,6 +3,7 @@ package page
 import (
 	"encoding/binary"
 	"errors"
+	"nestdb/internal/config"
 	"nestdb/storage/types"
 )
 
@@ -29,7 +30,7 @@ func NewMetaPage() *MetaPage {
 }
 
 func (m *MetaPage) Serialize() []byte {
-	buf := make([]byte, PageSize)
+	buf := make([]byte, config.PageSize)
 
 	binary.LittleEndian.PutUint64(buf[0:8], uint64(m.NextPageId))
 	binary.LittleEndian.PutUint32(buf[8:12], m.FreeListCount)
@@ -44,7 +45,7 @@ func (m *MetaPage) Serialize() []byte {
 }
 
 func (m *MetaPage) Deserialize(buf []byte) error {
-	if len(buf) != PageSize {
+	if len(buf) != config.PageSize {
 		return errors.New("invalid meta page size")
 	}
 

@@ -4,10 +4,6 @@ import (
 	"nestdb/storage/types"
 )
 
-const (
-	PageSize = 4 * 1024 // 4 KB
-)
-
 // type PageId uint64
 // type SlotId uint64
 

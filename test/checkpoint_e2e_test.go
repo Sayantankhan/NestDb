@@ -9,6 +9,7 @@ import (
 	"nestdb/storage/page/allocator"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -101,6 +102,8 @@ func TestCheckpoint_e2e(t *testing.T) {
 	assertEqual(t, string(r1), "B record")
 
 	log.Info("Doing WAL Recovery %s", startlSN2)
+	err = bp2.WalManager().Truncate(startlSN2)
+	assertNoError(t, err)
 	err = bp2.WalManager().RecoverStateFromCheckpoint(startlSN2, pa2)
 	assertNoError(t, err)
 
@@ -109,4 +112,61 @@ func TestCheckpoint_e2e(t *testing.T) {
 	r2, err := pg2.Get(slotc)
 	assertNoError(t, err)
 	assertEqual(t, string(r2), "C record")
+}
+
+func TestCheckpointMultipleWAL_e2e(t *testing.T) {
+	ctx := context.Background()
+
+	log := logger.NewLogger(logger.INFO)
+	baseDir := filepath.Join("data", "chkpoint_e2e_test")
+	checkpointDir := filepath.Join("data", "checkpoint")
+
+	_ = os.RemoveAll(baseDir)
+	assertNoError(t, os.MkdirAll(baseDir, 0755))
+	assertNoError(t, os.MkdirAll(checkpointDir, 0755))
+	defer os.RemoveAll("data")
+
+	log.Info("Creating DiskManager, PageAllocator, BufferPool")
+	dm, _ := disk.NewMultiFileDiskManager(baseDir, disk.PagesPerFile)
+	pa, _ := allocator.NewPageAllocator(dm)
+	bp := bufferpool.NewBufferPool(5, pa, bufferpool.NewLRUPolicy())
+
+	log.Info("Creating New Checkpoint Manager")
+	ckptMgr := checkpoint.NewManager(5 * time.Second)
+	ckptMgr.Start(bp)
+
+	log.Info("Creating a new Page")
+	pageId, _, err := bp.NewPage(ctx)
+	assertNoError(t, err)
+
+	log.Info("Extracting WAL Manager from buffer pool")
+	walMgr := bp.WalManager()
+	walFile := walMgr.File()
+
+	log.Info("Reading Wal File ")
+	info, err := walFile.Stat()
+	assertNoError(t, err)
+	assertTrue(t, info.Size() == 0, "Expeected: WAL File should be empty")
+
+	// Create Page
+	log.Info("Inserting New Records ")
+
+	for i := 0; i < 100; i++ {
+		_, err = bp.InsertRecord(ctx, pageId, []byte("Record "+strconv.Itoa(i)))
+		assertNoError(t, err)
+	}
+
+	// Checkpoint
+	log.Info("Creating Checkpoint")
+	err = ckptMgr.CheckPoint()
+	assertNoError(t, err)
+
+	lsn := ckptMgr.CheckPointLSN()
+
+	for i := 101; i < 200; i++ {
+		_, err = bp.InsertRecord(ctx, pageId, []byte("Record "+strconv.Itoa(i)))
+		assertNoError(t, err)
+	}
+
+	assertTrue(t, lsn > 0, "Expected: LSN should be greater than 0")
 }

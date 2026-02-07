@@ -1,8 +1,8 @@
 package disk
 
 import (
+	"nestdb/internal/config"
 	"nestdb/internal/errors"
-	"nestdb/storage/page"
 	"nestdb/storage/types"
 	"os"
 	"sync"
@@ -31,7 +31,7 @@ func NewFileDiskManager(path string) (*FileDiskManager, error) {
 	}
 
 	size := info.Size()
-	nextId := types.PageId(size / page.PageSize)
+	nextId := types.PageId(size / config.PageSize)
 
 	return &FileDiskManager{
 		file:       file,
@@ -49,11 +49,11 @@ func (dm *FileDiskManager) AllocatePageId() types.PageId {
 }
 
 func (dm *FileDiskManager) WritePage(id types.PageId, data []byte) error {
-	if len(data) != page.PageSize {
+	if len(data) != config.PageSize {
 		return errors.ErrInvalidPageSize
 	}
 
-	offset := int64(id) * page.PageSize
+	offset := int64(id) * config.PageSize
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
@@ -63,8 +63,8 @@ func (dm *FileDiskManager) WritePage(id types.PageId, data []byte) error {
 }
 
 func (dm *FileDiskManager) ReadPage(id types.PageId) ([]byte, error) {
-	buf := make([]byte, page.PageSize)
-	offset := int64(id) * page.PageSize
+	buf := make([]byte, config.PageSize)
+	offset := int64(id) * config.PageSize
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()

@@ -99,6 +99,10 @@ func (manager *Manager) RunCheckPoint(bp *bufferpool.BufferPool) error {
 	// Mark Completion
 	manager.completeCheckPoint()
 
+	// WAL truncation happens Checkpoint is durable
+	if err := bp.WalManager().Truncate(manager.checkpoint.LSN()); err != nil {
+		return err
+	}
 	return nil
 }
 

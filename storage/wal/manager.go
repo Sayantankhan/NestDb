@@ -6,6 +6,7 @@ import (
 	"nestdb/internal/utitlity"
 	"nestdb/storage/types"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -65,8 +66,6 @@ func (m *Manager) AppendInsert(pageId types.PageId, record []byte) types.LSN {
 		Data:   record,
 	})
 
-	fmt.Printf("WAL Append Insert lsn %v \n", lsn)
-
 	return lsn
 }
 
@@ -95,6 +94,31 @@ func (m *Manager) AppendDelete(pageId types.PageId, slotId types.SlotId) types.L
 	})
 
 	return lsn
+}
+
+func (m *Manager) Truncate(checkpointLSN types.LSN) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	fmt.Printf("Truncate Called for lsn %v", checkpointLSN)
+	ckptSeg := checkpointLSN.Segment()
+
+	segs, err := m.listSegements()
+	if err != nil {
+		return err
+	}
+
+	for _, seg := range segs {
+		// delete only segments strictly before checkpoint segment
+		if seg < ckptSeg {
+			path := filepath.Join(m.dir, walSegementName(seg))
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func (m *Manager) FlushToDisk(lsn types.LSN) error {

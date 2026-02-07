@@ -1,6 +1,7 @@
 package config
 
 const (
+	DATA_DIRECTORY            = "data"
 	WAL_FILE_LOCAION          = "data/wal.log"
 	WAL_TRUNCATE_FILE_LOCAION = "data/wal.truncated"
 	WAL_DIRECTORY             = "data"
@@ -8,5 +9,7 @@ const (
 
 	CHECKPOINT_META_FILE = "data/checkpoint/checkpoint.meta"
 
-	WAL_SEGMENT_SIZE uint32 = 1 << 20 // 1MB
+	PAGE_SIZE        uint32 = 4 * 1024 // 4 KB
+	WAL_SEGMENT_SIZE uint32 = 1 << 10  // 1MB
+
 )

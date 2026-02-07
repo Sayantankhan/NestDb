@@ -2,8 +2,8 @@ package disk
 
 import (
 	"fmt"
+	"nestdb/internal/config"
 	"nestdb/internal/errors"
-	"nestdb/storage/page"
 	"nestdb/storage/types"
 	"os"
 	"path/filepath"
@@ -121,13 +121,13 @@ func (dm *MultiFileDiskManager) AllocatePageId() types.PageId {
 }
 
 func (dm *MultiFileDiskManager) WritePage(id types.PageId, data []byte) error {
-	if len(data) != page.PageSize {
+	if len(data) != config.PageSize {
 		return errors.ErrInvalidPageSize
 	}
 
 	fileId := uint64(id) / dm.pagesPerFile
 	pageInFile := uint64(id) % dm.pagesPerFile
-	offset := int64(pageInFile * page.PageSize)
+	offset := int64(pageInFile * config.PageSize)
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
@@ -142,11 +142,11 @@ func (dm *MultiFileDiskManager) WritePage(id types.PageId, data []byte) error {
 }
 
 func (dm *MultiFileDiskManager) ReadPage(id types.PageId) ([]byte, error) {
-	buf := make([]byte, page.PageSize)
+	buf := make([]byte, config.PageSize)
 
 	fileId := uint64(id) / dm.pagesPerFile
 	pageInFile := uint64(id) % dm.pagesPerFile
-	offset := int64(pageInFile * page.PageSize)
+	offset := int64(pageInFile * config.PageSize)
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()

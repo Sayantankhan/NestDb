@@ -164,6 +164,16 @@ func (bp *BufferPool) NewPage(
 	return pageId, pg, nil
 }
 
+func (bp *BufferPool) AllocateAndFetchPage(
+	ctx context.Context,
+	fileID types.FileID,
+) (types.PageId, page.Page, error) {
+
+	pid, err := bp.allocator.AllocatePageForFile(fileID)
+	pg, err := bp.FetchPage(ctx, 0)
+	return pid, pg, err
+}
+
 func (bp *BufferPool) InsertRecord(
 	ctx context.Context,
 	pageId types.PageId,

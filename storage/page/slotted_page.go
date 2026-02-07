@@ -3,6 +3,7 @@ package page
 import (
 	"encoding/binary"
 	"fmt"
+	"nestdb/internal/config"
 	"nestdb/internal/errors"
 	"nestdb/storage/types"
 )
@@ -58,7 +59,7 @@ type Slot struct {
 
 type SlottedPage struct {
 	header PageHeader
-	data   [PageSize]byte
+	data   [config.PageSize]byte
 }
 
 func NewSlottedPage(pageId types.PageId) *SlottedPage {
@@ -66,7 +67,7 @@ func NewSlottedPage(pageId types.PageId) *SlottedPage {
 	p.header.PageId = pageId
 	p.header.RecordCount = 0
 	p.header.FreeSpaceOffset = PageHeaderSize
-	p.header.FreeSpaceSize = PageSize - PageHeaderSize
+	p.header.FreeSpaceSize = config.PageSize - PageHeaderSize
 	return p
 }
 
@@ -83,7 +84,10 @@ func (p *SlottedPage) FreeSpace() uint16 {
 }
 
 func (p *SlottedPage) IsFull(recordSize int) bool {
-	return int(p.header.FreeSpaceSize) < recordSize
+	// return int(p.header.FreeSpaceSize) < recordSize
+	slotDirStart := config.PageSize - int(p.header.RecordCount)*SlotSize
+	required := int(p.header.FreeSpaceOffset) + recordSize + SlotSize
+	return required > slotDirStart
 }
 
 func (p *SlottedPage) Insert(record []byte) (types.SlotId, error) {
@@ -96,7 +100,7 @@ func (p *SlottedPage) Insert(record []byte) (types.SlotId, error) {
 	copy(p.data[offset:offset+uint16(recordSize)], record)
 
 	slotId := p.header.RecordCount
-	slotPos := PageSize - int(slotId+1)*SlotSize
+	slotPos := config.PageSize - int(slotId+1)*SlotSize
 
 	binary.LittleEndian.PutUint16(p.data[slotPos:slotPos+2], offset)
 	binary.LittleEndian.PutUint16(p.data[slotPos+2:slotPos+4], uint16(recordSize))
@@ -114,7 +118,7 @@ func (p *SlottedPage) Update(slot types.SlotId, record []byte) error {
 		return errors.ErrSlotInvalid
 	}
 
-	slotPos := PageSize - int(slot+1)*SlotSize
+	slotPos := config.PageSize - int(slot+1)*SlotSize
 	offset := binary.LittleEndian.Uint16(p.data[slotPos : slotPos+2])
 	length := binary.LittleEndian.Uint16(p.data[slotPos+2 : slotPos+4])
 
@@ -148,7 +152,7 @@ func (p *SlottedPage) Get(slot types.SlotId) ([]byte, error) {
 		return nil, errors.ErrSlotInvalid
 	}
 
-	slotPos := PageSize - int(slot+1)*SlotSize
+	slotPos := config.PageSize - int(slot+1)*SlotSize
 	offset := binary.LittleEndian.Uint16(p.data[slotPos : slotPos+2])
 	length := binary.LittleEndian.Uint16(p.data[slotPos+2 : slotPos+4])
 
@@ -166,7 +170,7 @@ func (p *SlottedPage) Delete(slot types.SlotId) error {
 		return errors.ErrSlotInvalid
 	}
 
-	slotPos := PageSize - int(slot+1)*SlotSize
+	slotPos := config.PageSize - int(slot+1)*SlotSize
 	binary.LittleEndian.PutUint16(p.data[slotPos+2:slotPos+4], 0)
 	fmt.Printf(
 		"Deleting slot-id=%d slot-pos=%d length-bytes=%v\n",
@@ -191,13 +195,13 @@ func (p *SlottedPage) SetPageLSN(lsn types.LSN) {
 
 func (p *SlottedPage) Serialize() []byte {
 	p.writeHeader()
-	buf := make([]byte, PageSize)
+	buf := make([]byte, config.PageSize)
 	copy(buf, p.data[:])
 	return buf
 }
 
 func (p *SlottedPage) Deserialize(buf []byte) error {
-	if len(buf) != PageSize {
+	if len(buf) != config.PageSize {
 		return errors.ErrInvalidPageSize
 	}
 	copy(p.data[:], buf)

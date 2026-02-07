@@ -49,6 +49,21 @@ func (pagealloc *SimplePageAllocator) AllocatePage() (types.PageId, error) {
 	return id, nil
 }
 
+func (pagealloc *SimplePageAllocator) AllocatePageForFile(fileId types.FileID) (types.PageId, error) {
+	pagealloc.mu.Lock()
+	defer pagealloc.mu.Unlock()
+
+	if id, ok := pagealloc.freeList.Pop(); ok {
+		return id, nil
+	}
+
+	id := pagealloc.dm.AllocatePageId()
+	if id == page.MetaPageId {
+		id = pagealloc.dm.AllocatePageId()
+	}
+	return id, nil
+}
+
 func (pagealloc *SimplePageAllocator) FreePage(id types.PageId) error {
 	pagealloc.mu.Lock()
 	defer pagealloc.mu.Unlock()
